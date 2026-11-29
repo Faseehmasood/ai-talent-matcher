@@ -10,24 +10,6 @@ import { useAuthStore } from "@/src/store/useAuthStore"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
-const DEMO_RECRUITERS = [
-  {
-    company: "Vercel Labs",
-    name: "Elena Rostova",
-    email: "elena.recruiter@vercel.com",
-  },
-  {
-    company: "Stripe",
-    name: "Sarah Jenkins",
-    email: "sarah.tech@stripe.com",
-  },
-  {
-    company: "Meta AI",
-    name: "Alex Rivera",
-    email: "alex.hr@meta.com",
-  },
-]
-
 export default function HRLoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [email, setEmail] = useState("")
@@ -57,12 +39,6 @@ export default function HRLoginPage() {
     } finally {
       setLoading(false)
     }
-  }
-
-  const handleQuickFill = (recruiterEmail: string) => {
-    setEmail(recruiterEmail)
-    setPassword("Password123!")
-    setErrorMessage(null)
   }
 
   return (
@@ -167,39 +143,13 @@ export default function HRLoginPage() {
           </Button>
         </form>
 
-        {/* Quick Demo Recruiter Accounts (Sleek grid) */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              Demo Recruiter Accounts:
-            </span>
-            <span className="text-[10px] text-muted-foreground">Click to autofill</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {DEMO_RECRUITERS.map((r) => {
-              const isSelected = email === r.email
-              return (
-                <button
-                  key={r.email}
-                  type="button"
-                  onClick={() => handleQuickFill(r.email)}
-                  className={`p-2.5 rounded-xl border text-left transition-all ${
-                    isSelected
-                      ? "border-primary bg-primary/10 shadow-sm"
-                      : "border-border/60 bg-muted/40 hover:bg-muted hover:border-border"
-                  }`}
-                >
-                  <span className="block text-xs font-bold truncate text-foreground leading-snug">
-                    {r.company}
-                  </span>
-                  <span className="block text-[11px] text-muted-foreground truncate">
-                    {r.name}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
+        {/* Register Link */}
+        <p className="text-center text-sm text-muted-foreground">
+          Need a recruiter account?{" "}
+          <Link href="/register" className="text-foreground font-black hover:underline">
+            Register here
+          </Link>
+        </p>
 
         {/* Candidate Switcher Banner — exact symmetric mirror of candidate login's HR banner */}
         <div className="pt-2 border-t border-border/80">
