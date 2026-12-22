@@ -4,11 +4,13 @@ import connectDB from "@/src/lib/db"
 import { Interview } from "@/src/models/interview.model"
 import { Application } from "@/src/models/application.model"
 import { Job } from "@/src/models/job.model"
+import { User } from "@/src/models/users.model"
 import { connection } from "next/server"
 import { revalidatePath } from "next/cache"
 import { interviewSchema, InterviewInput } from "@/src/lib/validations"
 import { createNotification } from "@/src/actions/notification.actions"
 import { verifySession } from "@/src/lib/auth-server"
+import { sendEmail, buildBrandedEmailHtml } from "@/src/lib/mailer"
 
 const VALID_INTERVIEW_STATUSES = [
   "scheduled",
@@ -30,8 +32,8 @@ export async function getMyScheduleAction() {
       session.user.role === "admin"
         ? {}
         : session.user.role === "hr"
-        ? { interviewer: session.user._id }
-        : { candidate: session.user._id }
+          ? { interviewer: session.user._id }
+          : { candidate: session.user._id }
 
     const interviews = await Interview.find(queryFilter)
       .populate("candidate", "name email avatar phoneNumber")
@@ -70,7 +72,10 @@ export async function createInterviewAction(interviewData: InterviewInput) {
     await connectDB()
 
     // Ownership & integrity verification (prevents IDOR across HR pipelines)
-    const job = await Job.findById(result.data.jobId).select("postedBy").lean()
+    const [job, candidate] = await Promise.all([
+      Job.findById(result.data.jobId).select("title company postedBy").lean(),
+      User.findById(result.data.candidateId).select("name email").lean(),
+    ])
     if (!job) {
       return { success: false, message: "Target job not found" }
     }
@@ -128,6 +133,47 @@ export async function createInterviewAction(interviewData: InterviewInput) {
       link: "/candidate/schedule",
       type: "success",
     })
+
+    if (candidate?.email) {
+      const formattedDate = new Date(
+        result.data.interviewDate
+      ).toLocaleDateString("en-US", {
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      })
+      const meetingFormat =
+        result.data.type === "remote" ? "Remote (Online)" : "On-Site"
+      const locationLabel =
+        result.data.type === "remote" ? "Meeting Link" : "Address"
+      const subject = `Interview Scheduled: ${job.title} at ${job.company}`
+      const bodyText = [
+        `Hello ${candidate.name || "Candidate"},`,
+        "",
+        `Your interview for "${job.title}" at ${job.company} has been scheduled.`,
+        "",
+        `Date: ${formattedDate}`,
+        `Time: ${result.data.startTime} - ${result.data.endTime}`,
+        `Type: ${meetingFormat}`,
+        `${locationLabel}: ${result.data.location}`,
+        ...(result.data.notes ? [`Notes: ${result.data.notes}`] : []),
+        "",
+        `Interviewer: ${session.user.name}`,
+        "",
+        "You can view full details anytime in your TalentaSync Candidate Schedule.",
+        "",
+        "Best regards,",
+        `${job.company} Hiring Team`,
+      ].join("\n")
+
+      void sendEmail({
+        to: candidate.email,
+        subject,
+        html: buildBrandedEmailHtml(subject, bodyText),
+        text: bodyText,
+      }).catch(() => null)
+    }
 
     revalidatePath("/hr/schedule")
     revalidatePath("/hr/dashboard")

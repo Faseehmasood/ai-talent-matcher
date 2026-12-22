@@ -8,15 +8,26 @@ cloudinary.config({
 
 export const uploadOnCloudinary = async (buffer: Buffer, filename: string) => {
   try {
-    
-    const cleanFileName = filename.split('.').slice(0, -1).join('.') || filename;
+    const isDocx =
+      /\.docx$/i.test(filename) ||
+      (buffer.byteLength >= 4 &&
+        buffer[0] === 0x50 &&
+        buffer[1] === 0x4b &&
+        buffer[2] === 0x03 &&
+        buffer[3] === 0x04);
+
+    const rawBase = filename.replace(/\.(pdf|docx|png|jpe?g|webp)$/i, "") || "document";
+    const safeBase = rawBase.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80) || "document";
+    const publicId = isDocx
+      ? `${Date.now()}-${safeBase}.docx`
+      : `${Date.now()}-${safeBase}`;
 
     const response = await new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
         {
-          resource_type: "auto", 
+          resource_type: isDocx ? "raw" : "auto",
           folder: "recruitment",
-          public_id: `${Date.now()}-${cleanFileName.replace(/\s+/g, '_')}`, 
+          public_id: publicId,
         },
         (error, result) => {
           if (error) reject(error);
@@ -26,8 +37,8 @@ export const uploadOnCloudinary = async (buffer: Buffer, filename: string) => {
       uploadStream.end(buffer);
     });
 
-    return (response as any).secure_url; 
-  } catch (error) {
+    return (response as { secure_url?: string })?.secure_url ?? null;
+  } catch {
     return null;
   }
 };

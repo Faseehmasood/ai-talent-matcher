@@ -43,6 +43,53 @@ export function validatePdfBuffer(
 }
 
 /**
+ * Validates that a binary Buffer is a genuine PDF (%PDF-) or DOCX (PK\x03\x04)
+ * document and does not exceed 5MB per SRS FR 3.2.2.5.
+ */
+export function validateResumeDocumentBuffer(
+  buffer: Buffer,
+  maxSizeBytes: number = 5 * 1024 * 1024
+): { valid: boolean; fileType?: "pdf" | "docx"; message?: string } {
+  if (!buffer || buffer.byteLength === 0) {
+    return { valid: false, message: "Only PDF and DOCX files are allowed." }
+  }
+  if (buffer.byteLength > maxSizeBytes) {
+    return {
+      valid: false,
+      message: "File size must not exceed 5MB.",
+    }
+  }
+
+  const isPdf =
+    buffer.byteLength >= 5 &&
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+
+  if (isPdf) {
+    return { valid: true, fileType: "pdf" }
+  }
+
+  const isDocxZip =
+    buffer.byteLength >= 4 &&
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    buffer[2] === 0x03 &&
+    buffer[3] === 0x04
+
+  if (isDocxZip) {
+    return { valid: true, fileType: "docx" }
+  }
+
+  return {
+    valid: false,
+    message: "Only PDF and DOCX files are allowed.",
+  }
+}
+
+/**
  * Validates that a binary Buffer is a genuine PNG, JPEG, or WebP image
  * and does not exceed the maximum allowed byte size (default 2MB).
  */
@@ -157,8 +204,11 @@ export const createJobSchema = z
     skills: z
       .array(z.string().trim().min(1))
       .min(1, "At least one skill is required!"),
-    status: z.enum(["active", "closed", "draft"]).optional(),
-    jobType: z.enum(["full-time", "part-time", "remote", "hybrid"]),
+    status: z
+      .enum(["pending", "active", "rejected", "closed", "draft"])
+      .optional(),
+    jobType: z.enum(["full-time", "part-time", "contract", "remote", "hybrid"]),
+    experienceLevel: z.enum(["entry", "mid", "senior", "lead"]).default("mid"),
   })
   .refine((data) => data.salary.max >= data.salary.min, {
     message: "Maximum salary must be greater than or equal to minimum salary!",
@@ -198,8 +248,32 @@ export const updateJobSchema = z.object({
     .array(z.string().trim().min(1))
     .min(1, "At least one skill is required!")
     .optional(),
-  status: z.enum(["active", "closed", "draft"]).optional(),
-  jobType: z.enum(["full-time", "part-time", "remote", "hybrid"]).optional(),
+  status: z
+    .enum(["pending", "active", "rejected", "closed", "draft"])
+    .optional(),
+  jobType: z
+    .enum(["full-time", "part-time", "contract", "remote", "hybrid"])
+    .optional(),
+  experienceLevel: z.enum(["entry", "mid", "senior", "lead"]).optional(),
+})
+
+export const templateSchema = z.object({
+  templateType: z.enum(["OfferLetter", "Email"]),
+  templateName: z
+    .string()
+    .trim()
+    .min(2, "Template name must be at least 2 characters!")
+    .max(100, "Template name cannot exceed 100 characters!"),
+  subject: z
+    .string()
+    .trim()
+    .min(3, "Subject must be at least 3 characters!")
+    .max(150, "Subject cannot exceed 150 characters!"),
+  body: z
+    .string()
+    .trim()
+    .min(10, "Body must be at least 10 characters!")
+    .max(5000, "Body cannot exceed 5000 characters!"),
 })
 
 export const applicationSchema = z.object({
@@ -244,7 +318,8 @@ export const changePasswordSchema = z.object({
 export type RegisterInput = z.infer<typeof registerSchema>
 export type AdminCreateUserInput = z.infer<typeof adminCreateUserSchema>
 export type LoginInput = z.infer<typeof loginSchema>
-export type CreateJobInput = z.infer<typeof createJobSchema>
-export type UpdateJobInput = z.infer<typeof updateJobSchema>
+export type CreateJobInput = z.input<typeof createJobSchema>
+export type UpdateJobInput = z.input<typeof updateJobSchema>
+export type TemplateInput = z.infer<typeof templateSchema>
 export type ApplicationInput = z.infer<typeof applicationSchema>
 export type InterviewInput = z.infer<typeof interviewSchema>

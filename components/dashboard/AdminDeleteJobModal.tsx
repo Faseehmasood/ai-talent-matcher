@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,6 +13,7 @@ export function AdminDeleteJobModal({ job }: { job: any }) {
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [reason, setReason] = useState("")
+  const router = useRouter()
 
   const handleDelete = async () => {
     if (!reason.trim() || reason.length < 5) return alert("Please provide a valid reason (min 5 chars) for HR.");
@@ -21,8 +23,8 @@ export function AdminDeleteJobModal({ job }: { job: any }) {
       const response = await adminDeleteJobAction(job._id, reason)
       
       if (response.success) {
-        alert("Job successfully removed and HR notified.")
         setOpen(false)
+        router.refresh()
       } else {
         alert("Error: " + response.message)
       }

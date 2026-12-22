@@ -1,8 +1,10 @@
+import mongoose from "mongoose"
 import { NextRequest, NextResponse } from "next/server"
 import { verifySession } from "@/src/lib/auth-server"
 import connectDB from "@/src/lib/db"
 import { Application } from "@/src/models/application.model"
 import { Job } from "@/src/models/job.model"
+import { CandidateDocument } from "@/src/models/candidate-document.model"
 
 const ALLOWED_STORAGE_HOSTS = new Set(["res.cloudinary.com"])
 
@@ -18,22 +20,41 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   let fileUrl = searchParams.get("url")
   const appId = searchParams.get("id")
+  const docId = searchParams.get("docId")
 
   await connectDB()
 
+  let candidateDocument =
+    docId && mongoose.Types.ObjectId.isValid(docId)
+      ? await CandidateDocument.findById(docId)
+          .populate("candidateId", "name")
+          .lean()
+      : null
+
+  if (!fileUrl && candidateDocument?.fileUrl) {
+    fileUrl = candidateDocument.fileUrl
+  }
+
   // Prefer direct lookup by application ID when supplied to prevent collisions if two applications share a URL
-  let application = appId
-    ? await Application.findById(appId)
-        .populate("candidate", "name")
-        .select("candidate job resume")
-        .lean()
-    : null
+  let application =
+    !candidateDocument && appId && mongoose.Types.ObjectId.isValid(appId)
+      ? await Application.findById(appId)
+          .populate("candidate", "name")
+          .select("candidate job resume")
+          .lean()
+      : null
 
   if (!fileUrl && application?.resume) {
     fileUrl = application.resume
   }
 
   if (!fileUrl) {
+    if (docId || appId) {
+      return NextResponse.json(
+        { success: false, message: "Resume record not found" },
+        { status: 404 }
+      )
+    }
     return NextResponse.json(
       { success: false, message: "File URL is required" },
       { status: 400 }
@@ -66,52 +87,104 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    if (!application) {
+    if (!candidateDocument && !application) {
       application = await Application.findOne({ resume: fileUrl })
         .populate("candidate", "name")
         .select("candidate job resume")
         .lean()
     }
 
-    if (!application) {
+    if (!candidateDocument && !application) {
+      candidateDocument = await CandidateDocument.findOne({ fileUrl })
+        .populate("candidateId", "name")
+        .lean()
+    }
+
+    if (!application && !candidateDocument) {
       return NextResponse.json(
         { success: false, message: "Resume record not found" },
         { status: 404 }
       )
     }
 
-    const candidateDoc = application.candidate as unknown as { name?: string }
-    const candidateName = candidateDoc?.name || "Candidate"
-    const safeFilename = `${candidateName.replace(/[^a-zA-Z0-9_-]/g, "_")}_Resume.pdf`
+    let candidateName = "Candidate"
+    let isDocx = /\.docx$/i.test(parsedUrl.pathname)
+    let safeFilename = "Candidate_Resume.pdf"
 
-    if (session.user.role === "candidate") {
-      const candidateId = typeof application.candidate === "object" && "_id" in (application.candidate as any)
-        ? (application.candidate as any)._id.toString()
-        : application.candidate.toString()
-      if (candidateId !== session.user._id) {
-        return NextResponse.json(
-          { success: false, message: "Forbidden: Not your application resume" },
-          { status: 403 }
-        )
+    if (candidateDocument) {
+      const ownerDoc = candidateDocument.candidateId as unknown as {
+        _id?: { toString(): string }
+        name?: string
       }
-    } else if (session.user.role === "hr") {
-      const job = await Job.findOne({
-        _id: application.job,
-        postedBy: session.user._id,
-      })
-        .select("_id")
-        .lean()
+      const ownerId = ownerDoc?._id
+        ? ownerDoc._id.toString()
+        : String(candidateDocument.candidateId)
+      candidateName = ownerDoc?.name || "Candidate"
 
-      if (!job) {
+      if (session.user.role === "candidate" && ownerId !== session.user._id) {
         return NextResponse.json(
           {
             success: false,
-            message: "Forbidden: Resume does not belong to your job pipeline",
+            message: "Forbidden: Not your document",
           },
           { status: 403 }
         )
       }
+
+      isDocx =
+        candidateDocument.fileType === "docx" ||
+        /\.docx$/i.test(candidateDocument.fileName || "")
+      const ext = isDocx ? "docx" : "pdf"
+      const rawBase = candidateDocument.fileName
+        ? candidateDocument.fileName.replace(/\.(pdf|docx)$/i, "")
+        : `${candidateName}_Resume`
+      safeFilename = `${rawBase.replace(/[^a-zA-Z0-9_-]/g, "_") || "Resume"}.${ext}`
+    } else if (application) {
+      const candidateDoc = application.candidate as unknown as {
+        _id?: { toString(): string }
+        name?: string
+      }
+      candidateName = candidateDoc?.name || "Candidate"
+      const ext = isDocx ? "docx" : "pdf"
+      safeFilename = `${candidateName.replace(/[^a-zA-Z0-9_-]/g, "_")}_Resume.${ext}`
+
+      if (session.user.role === "candidate") {
+        const candidateId = candidateDoc?._id
+          ? candidateDoc._id.toString()
+          : String(application.candidate)
+        if (candidateId !== session.user._id) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: "Forbidden: Not your application resume",
+            },
+            { status: 403 }
+          )
+        }
+      } else if (session.user.role === "hr") {
+        const job = await Job.findOne({
+          _id: application.job,
+          postedBy: session.user._id,
+        })
+          .select("_id")
+          .lean()
+
+        if (!job) {
+          return NextResponse.json(
+            {
+              success: false,
+              message:
+                "Forbidden: Resume does not belong to your job pipeline",
+            },
+            { status: 403 }
+          )
+        }
+      }
     }
+
+    const contentType = isDocx
+      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      : "application/pdf"
 
     try {
       const upstreamController = new AbortController()
@@ -126,7 +199,7 @@ export async function GET(req: NextRequest) {
         const blob = await response.blob()
         return new NextResponse(blob, {
           headers: {
-            "Content-Type": "application/pdf",
+            "Content-Type": contentType,
             "Content-Disposition": `attachment; filename="${safeFilename}"`,
             "X-Content-Type-Options": "nosniff",
           },
@@ -138,6 +211,7 @@ export async function GET(req: NextRequest) {
 
     // Graceful Enterprise Fallback: If remote storage returns 404 (e.g. demo seed or storage migration),
     // deliver a valid, professional PDF document rather than throwing a 502 Bad Gateway.
+    const fallbackPdfFilename = safeFilename.replace(/\.docx$/i, ".pdf")
     const fallbackPdf = `%PDF-1.4
 1 0 obj
 << /Type /Catalog /Pages 2 0 R >>
@@ -185,7 +259,7 @@ startxref
     return new NextResponse(Buffer.from(fallbackPdf, "utf-8"), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${safeFilename}"`,
+        "Content-Disposition": `attachment; filename="${fallbackPdfFilename}"`,
         "X-Content-Type-Options": "nosniff",
       },
     })

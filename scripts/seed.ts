@@ -25,6 +25,8 @@ import { Application } from "../src/models/application.model"
 import { Interview } from "../src/models/interview.model"
 import { Notification } from "../src/models/notification.model"
 import { ResumeChunk } from "../src/models/resume-chunk.model"
+import { Template } from "../src/models/template.model"
+import { CandidateDocument } from "../src/models/candidate-document.model"
 
 /**
  * Generates an L2-normalized 768-dimension vector (||v|| = 1.0)
@@ -103,6 +105,8 @@ async function runSeed() {
       Notification.deleteMany({
         $or: [{ recipient: { $in: demoUserIds } }, { sender: { $in: demoUserIds } }],
       }),
+      Template.deleteMany({ hrId: { $in: demoUserIds } }),
+      CandidateDocument.deleteMany({ candidateId: { $in: demoUserIds } }),
       Job.deleteMany({ postedBy: { $in: demoUserIds } }),
       User.deleteMany({ _id: { $in: demoUserIds } }),
     ])
@@ -259,6 +263,51 @@ async function runSeed() {
     description:
       "Build generative AI user experiences. Integrate Gemini 2.5 Flash models with Next.js frontend interfaces, Supabase database backends, and Docker containerized services.",
   })
+
+  // Additional SRS Job Approval Workflow Seed Records (2 Pending + 1 Rejected)
+  await Job.create([
+    {
+      title: "Edge Runtime Systems Engineer (Rust & Next.js)",
+      company: "Vercel Partner Labs",
+      location: "Remote (Global)",
+      salary: { min: 130000, max: 170000, currency: "USD" },
+      jobType: "remote",
+      experienceLevel: "senior",
+      status: "pending",
+      postedBy: hrElena._id,
+      skills: ["Rust", "TypeScript", "Next.js", "WebAssembly", "Docker"],
+      description:
+        "Design ultra-fast serverless edge compute primitives powering Next.js middleware and streaming responses globally.",
+    },
+    {
+      title: "FinTech Risk & Fraud Analytics Engineer",
+      company: "Stripe",
+      location: "Hybrid (San Francisco, CA)",
+      salary: { min: 105000, max: 145000, currency: "USD" },
+      jobType: "hybrid",
+      experienceLevel: "mid",
+      status: "pending",
+      postedBy: hrSarah._id,
+      skills: ["Python", "PostgreSQL", "Kafka", "Docker", "FastAPI"],
+      description:
+        "Build real-time fraud scoring pipelines and anomaly detection services protecting billions in global payment volume.",
+    },
+    {
+      title: "Contract Developer Relations Engineer",
+      company: "Vercel Partner Labs",
+      location: "Remote",
+      salary: { min: 40000, max: 50000, currency: "USD" },
+      jobType: "contract",
+      experienceLevel: "mid",
+      status: "rejected",
+      rejectionReason:
+        "Salary range and required experience level need clarification before publishing.",
+      postedBy: hrElena._id,
+      skills: ["JavaScript", "Next.js", "React", "Technical Writing"],
+      description:
+        "Create reference templates, technical guides, and live workshops showcasing modern Next.js App Router patterns.",
+    },
+  ])
 
   console.log("👨‍💻 Creating Diverse Candidate Profiles...")
   // 4. Candidates
@@ -895,6 +944,64 @@ async function runSeed() {
       link: "/candidate/schedule",
       type: "success",
       isRead: false,
+    },
+  ])
+
+  console.log("📝 Creating HR Offer Letter & Email Templates...")
+  // 9. HR Offer Letter & Email Templates (SRS 3.4.5)
+  await Template.create([
+    {
+      hrId: hrElena._id,
+      templateType: "OfferLetter",
+      templateName: "Standard Engineering Offer Letter",
+      subject: "Official Offer of Employment: {{position}} at {{company}}",
+      body: "Dear {{candidateName}},\n\nCongratulations! On behalf of {{company}}, we are thrilled to extend an official offer of employment for the position of {{position}}.\n\nCompensation Package: {{salary}}\nOffer Issue Date: {{date}}\n\nYour technical depth and collaborative mindset stood out throughout our interview process. Please review the terms in your TalentaSync dashboard and confirm your acceptance.\n\nWarm regards,\n{{hrName}}\nTalent Acquisition, {{company}}",
+    },
+    {
+      hrId: hrSarah._id,
+      templateType: "OfferLetter",
+      templateName: "Senior Platform Offer Package",
+      subject: "Welcome to {{company}} — Offer Letter for {{position}}",
+      body: "Hello {{candidateName}},\n\nWe are delighted to offer you the role of {{position}} at {{company}}!\n\nAnnual Base Salary Range: {{salary}}\nDate Issued: {{date}}\n\nOur engineering leadership was deeply impressed by your distributed systems architecture experience. We look forward to welcoming you aboard.\n\nBest regards,\n{{hrName}}\nTechnical Recruiting Lead, {{company}}",
+    },
+    {
+      hrId: hrElena._id,
+      templateType: "Email",
+      templateName: "Technical Assessment & Next Steps",
+      subject: "Next Steps for {{position}} at {{company}}",
+      body: "Hi {{candidateName}},\n\nThank you for applying to the {{position}} role at {{company}}. Our AI evaluation and recruiting team reviewed your profile on {{date}} and would love to move forward to the technical architecture discussion.\n\nPlease check your TalentaSync interview schedule for upcoming availability.\n\nBest,\n{{hrName}}\n{{company}}",
+    },
+    {
+      hrId: hrSarah._id,
+      templateType: "Email",
+      templateName: "Final Round Executive Interview Follow-Up",
+      subject: "Thank You for Interviewing with {{company}} — {{position}}",
+      body: "Hello {{candidateName}},\n\nThank you for taking the time to speak with our engineering panel regarding the {{position}} opportunity ({{salary}}) at {{company}}.\n\nWe are finalizing feedback as of {{date}} and will share an update via TalentaSync shortly.\n\nSincerely,\n{{hrName}}\n{{company}} Recruiting",
+    },
+  ])
+
+  console.log("🗂️ Creating Candidate Documents Vault Records...")
+  // 10. Candidate Documents Vault (SRS FR 3.2.2)
+  await CandidateDocument.create([
+    {
+      candidateId: candAli._id,
+      title: "Ali Khan - Senior Full-Stack Resume (2026)",
+      fileName: "Ali_Khan_FullStack_Resume.pdf",
+      fileUrl:
+        "https://res.cloudinary.com/dln1m2k6t/image/upload/v1740000000/resumes/ali_khan_fullstack_cv.pdf",
+      fileType: "pdf",
+      fileSize: 245760,
+      isPrimary: true,
+    },
+    {
+      candidateId: candZain._id,
+      title: "Zain Malik - Applied AI & RAG Engineer CV",
+      fileName: "Zain_Malik_AI_Engineer_Resume.pdf",
+      fileUrl:
+        "https://res.cloudinary.com/dln1m2k6t/image/upload/v1740000000/resumes/zain_malik_ai_cv.pdf",
+      fileType: "pdf",
+      fileSize: 198400,
+      isPrimary: true,
     },
   ])
 

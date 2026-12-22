@@ -7,6 +7,10 @@ import { ResumeChunk } from "@/src/models/resume-chunk.model"
 import { connection } from "next/server"
 import { verifySession } from "@/src/lib/auth-server"
 import { hybridCandidateSearch } from "@/src/services/hybrid-search.service"
+import {
+  recommendJobsForCandidate,
+  type JobRecommendationResult,
+} from "@/src/services/job-recommendation.service"
 
 export async function getAllCandidatesAction(
   searchQuery: string = "",
@@ -165,5 +169,36 @@ export async function getMyApplicationsAction() {
     }
   } catch {
     return { success: false, code: "SERVER_ERROR" }
+  }
+}
+
+export async function getRecommendedJobsAction(
+  limit: number = 4
+): Promise<JobRecommendationResult> {
+  await connection()
+
+  try {
+    const session = await verifySession(["candidate"])
+    if (!session.success) {
+      return {
+        success: false,
+        code: session.error,
+        message: session.message,
+        profileIncomplete: false,
+        recommendations: [],
+      }
+    }
+
+    const safeLimit = Math.max(1, Math.min(6, Math.floor(Number(limit) || 4)))
+    const result = await recommendJobsForCandidate(session.user._id, safeLimit)
+    return JSON.parse(JSON.stringify(result)) as JobRecommendationResult
+  } catch {
+    return {
+      success: false,
+      code: "SERVER_ERROR",
+      message: "Unable to load job recommendations right now.",
+      profileIncomplete: false,
+      recommendations: [],
+    }
   }
 }

@@ -6,6 +6,25 @@ import { redirect } from "next/navigation";
 
 export const revalidate = 0;
 
+function getStatusBadgeClass(status: string) {
+  switch (status) {
+    case "hired":
+      return "bg-green-100 text-green-700";
+    case "offered":
+      return "bg-purple-100 text-purple-800";
+    case "shortlisted":
+      return "bg-blue-100 text-blue-700";
+    case "reviewing":
+      return "bg-amber-100 text-amber-800";
+    case "rejected":
+      return "bg-red-100 text-red-700";
+    case "pending":
+      return "bg-yellow-100 text-yellow-800";
+    default:
+      return "bg-primary/10 text-primary";
+  }
+}
+
 export default async function CandidateApplicationsPage() {
   // 1. Asli History fetch karo
   const response = await getMyApplicationsAction();
@@ -49,7 +68,7 @@ export default async function CandidateApplicationsPage() {
                     {new Date(app.createdAt).toLocaleDateString()}
                   </TableCell>
                   <TableCell>
-                    <Badge className="bg-primary/10 text-primary border-0 rounded-full uppercase text-[9px] font-black">
+                    <Badge className={`${getStatusBadgeClass(app.status)} border-0 rounded-full uppercase text-[9px] font-black`}>
                       {app.status}
                     </Badge>
                   </TableCell>

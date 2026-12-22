@@ -11,8 +11,10 @@ export interface IJob extends Document {
     currency: string
   }
   skills: string[]
-  jobType: "full-time" | "part-time" | "remote" | "hybrid"
-  status: "active" | "closed" | "draft"
+  jobType: "full-time" | "part-time" | "contract" | "remote" | "hybrid"
+  experienceLevel: "entry" | "mid" | "senior" | "lead"
+  status: "pending" | "active" | "rejected" | "closed" | "draft"
+  rejectionReason?: string
   postedBy: mongoose.Types.ObjectId
   createdAt: Date
   updatedAt: Date
@@ -61,13 +63,22 @@ const jobSchema = new Schema<IJob>(
     },
     jobType: {
       type: String,
-      enum: ["full-time", "part-time", "remote", "hybrid"],
+      enum: ["full-time", "part-time", "contract", "remote", "hybrid"],
       required: [true, "Job type is required"],
+    },
+    experienceLevel: {
+      type: String,
+      enum: ["entry", "mid", "senior", "lead"],
+      default: "mid",
     },
     status: {
       type: String,
-      enum: ["active", "closed", "draft"],
-      default: "draft",
+      enum: ["pending", "active", "rejected", "closed", "draft"],
+      default: "pending",
+    },
+    rejectionReason: {
+      type: String,
+      default: "",
     },
     postedBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -82,6 +93,7 @@ const jobSchema = new Schema<IJob>(
 
 jobSchema.index({ status: 1, createdAt: -1 })
 jobSchema.index({ postedBy: 1, createdAt: -1 })
+jobSchema.index({ title: "text", description: "text", skills: "text" })
 
 export const Job =
   mongoose.models.Job || mongoose.model<IJob>("Job", jobSchema)

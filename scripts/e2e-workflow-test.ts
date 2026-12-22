@@ -1,9 +1,34 @@
 import fs from "fs"
 import path from "path"
-import dotenv from "dotenv"
 import jwt from "jsonwebtoken"
 
-dotenv.config({ path: path.resolve(process.cwd(), ".env.local") })
+function loadEnvFile(envFilePath: string) {
+  if (!fs.existsSync(envFilePath)) return
+  if (typeof process.loadEnvFile === "function") {
+    process.loadEnvFile(envFilePath)
+    return
+  }
+  const content = fs.readFileSync(envFilePath, "utf8")
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith("#")) continue
+    const eqIdx = line.indexOf("=")
+    if (eqIdx === -1) continue
+    const key = line.slice(0, eqIdx).trim()
+    let val = line.slice(eqIdx + 1).trim()
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1)
+    }
+    if (!(key in process.env)) {
+      process.env[key] = val
+    }
+  }
+}
+
+loadEnvFile(path.resolve(process.cwd(), ".env.local"))
 
 function buildRealResumePdfBuffer(): Buffer {
   const lines = [

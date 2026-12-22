@@ -1,12 +1,17 @@
 "use server"
 
+import mongoose from "mongoose"
 import connectDB from "@/src/lib/db"
 import { Application } from "@/src/models/application.model"
 import { Job } from "@/src/models/job.model"
+import { CandidateDocument } from "@/src/models/candidate-document.model"
 import { uploadOnCloudinary } from "@/src/utils/cloudinary"
 import { connection } from "next/server"
 import { revalidatePath } from "next/cache"
-import { applicationSchema, validatePdfBuffer } from "@/src/lib/validations"
+import {
+  applicationSchema,
+  validateResumeDocumentBuffer,
+} from "@/src/lib/validations"
 import { createNotification } from "@/src/actions/notification.actions"
 import { verifySession } from "@/src/lib/auth-server"
 import { computeResumeSha256 } from "@/src/services/pdf-parser.service"
@@ -15,12 +20,14 @@ import { runApplicationAIPipeline } from "@/src/services/ai-pipeline.orchestrato
 import { publishUserEvent } from "@/src/lib/sse-bus"
 import { AIProcessingState } from "@/types"
 import { cleanGithubUsername } from "@/src/services/github-tool.service"
+import { sendEmail, buildBrandedEmailHtml } from "@/src/lib/mailer"
 
 const VALID_APPLICATION_STATUSES = [
   "pending",
   "reviewing",
   "shortlisted",
   "rejected",
+  "offered",
   "hired",
 ] as const
 
@@ -40,13 +47,25 @@ export async function applyForJobAction(formData: FormData) {
     const coverLetter = (formData.get("coverLetter") as string) || ""
     const rawGithubInput = (formData.get("githubUrl") as string) || ""
     const cleanManualGithub = cleanGithubUsername(rawGithubInput)
-    const resumeFile = formData.get("resume") as File | null
+    const savedDocumentId = (
+      (formData.get("savedDocumentId") as string | null) || ""
+    ).trim()
 
-    if (!resumeFile) {
-      return { success: false, message: "Resume is required" }
-    }
-    if (resumeFile.type !== "application/pdf") {
-      return { success: false, message: "Only PDF resumes are allowed!" }
+    const rawResumeEntry = formData.get("resume")
+    const resumeFile =
+      rawResumeEntry &&
+      typeof rawResumeEntry === "object" &&
+      "size" in rawResumeEntry &&
+      (rawResumeEntry as File).size > 0
+        ? (rawResumeEntry as File)
+        : null
+
+    if (!resumeFile && !savedDocumentId) {
+      return {
+        success: false,
+        message:
+          "Resume is required. Upload a PDF/DOCX file or select a saved document.",
+      }
     }
 
     const result = applicationSchema.safeParse({ jobId, coverLetter })
@@ -54,16 +73,32 @@ export async function applyForJobAction(formData: FormData) {
       return { success: false, message: result.error.issues[0].message }
     }
 
-    const arrayBuffer = await resumeFile.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
+    let uploadedBuffer: Buffer | null = null
 
-    // Verify true PDF magic bytes (%PDF-) and 5MB size limit before network I/O
-    const pdfCheck = validatePdfBuffer(buffer, 5 * 1024 * 1024)
-    if (!pdfCheck.valid) {
-      return { success: false, message: pdfCheck.message }
+    if (resumeFile) {
+      const arrayBuffer = await resumeFile.arrayBuffer()
+      uploadedBuffer = Buffer.from(arrayBuffer)
+
+      // Verify genuine PDF (%PDF-) or DOCX (PK\x03\x04) magic bytes and 5MB size limit
+      const docCheck = validateResumeDocumentBuffer(
+        uploadedBuffer,
+        5 * 1024 * 1024
+      )
+      if (!docCheck.valid || !docCheck.fileType) {
+        return {
+          success: false,
+          message: docCheck.message || "Only PDF and DOCX files are allowed.",
+        }
+      }
+    } else if (!mongoose.Types.ObjectId.isValid(savedDocumentId)) {
+      return {
+        success: false,
+        message: "Invalid saved document selected.",
+      }
     }
 
     await connectDB()
+
     const job = await Job.findById(jobId)
       .select("title description status postedBy skills")
       .lean()
@@ -90,11 +125,34 @@ export async function applyForJobAction(formData: FormData) {
       }
     }
 
-    const binaryResumeHash = computeResumeSha256(buffer)
+    let resumeUrl = ""
+    let binaryResumeHash = ""
 
-    const resumeUrl = await uploadOnCloudinary(buffer, resumeFile.name)
-    if (!resumeUrl) {
-      return { success: false, message: "Resume upload failed" }
+    if (resumeFile && uploadedBuffer) {
+      binaryResumeHash = computeResumeSha256(uploadedBuffer)
+      const uploadedUrl = await uploadOnCloudinary(
+        uploadedBuffer,
+        resumeFile.name
+      )
+      if (!uploadedUrl) {
+        return { success: false, message: "Resume upload failed" }
+      }
+      resumeUrl = uploadedUrl
+    } else {
+      const savedDoc = await CandidateDocument.findOne({
+        _id: savedDocumentId,
+        candidateId: session.user._id,
+      }).lean()
+
+      if (!savedDoc) {
+        return {
+          success: false,
+          message: "Selected saved document was not found.",
+        }
+      }
+
+      resumeUrl = savedDoc.fileUrl
+      binaryResumeHash = computeResumeSha256(Buffer.from(savedDoc.fileUrl))
     }
 
     const initialAiProcessing: AIProcessingState = {
@@ -156,7 +214,7 @@ export async function applyForJobAction(formData: FormData) {
 
     // Trigger non-blocking async 5-stage AI pipeline (BullMQ + in-process serverless fallback)
     await enqueueApplicationAIPipeline(applicationId, {
-      pdfBuffer: buffer,
+      pdfBuffer: uploadedBuffer || undefined,
       manualGithubHandle: cleanManualGithub || undefined,
     })
 
@@ -367,7 +425,7 @@ export async function getHRApplicationsAction() {
         "resume coverLetter status matchScore resumeHash extractedGithubUsername extractedLinks ocrUsed githubVerification aiProcessing aiAnalysis createdAt candidate job"
       )
       .populate("candidate", "name email avatar phoneNumber")
-      .populate("job", "title company")
+      .populate("job", "title company salary")
       .sort({ matchScore: -1, createdAt: -1 })
       .limit(200)
       .lean()
@@ -401,8 +459,9 @@ export async function updateApplicationStatusAction(
     }
 
     await connectDB()
-    const application =
-      await Application.findById(applicationId).populate("job")
+    const application = await Application.findById(applicationId)
+      .populate("job", "title company postedBy")
+      .populate("candidate", "name email")
     if (!application || !application.job) {
       return { success: false, code: "NOT_FOUND" }
     }
@@ -410,8 +469,20 @@ export async function updateApplicationStatusAction(
     const job = application.job as unknown as {
       _id: string
       title: string
+      company?: string
       postedBy: { toString(): string }
     }
+
+    const candidateDoc = application.candidate as unknown as {
+      _id?: { toString(): string }
+      name?: string
+      email?: string
+    }
+    const candidateId = candidateDoc?._id
+      ? candidateDoc._id.toString()
+      : String(application.candidate)
+    const candidateName = candidateDoc?.name || "Candidate"
+    const candidateEmail = candidateDoc?.email || ""
 
     if (
       session.user.role !== "admin" &&
@@ -424,13 +495,29 @@ export async function updateApplicationStatusAction(
     await application.save()
 
     await createNotification({
-      recipient: application.candidate.toString(),
+      recipient: candidateId,
       sender: session.user._id,
       message: `Your application for ${job.title} is now: ${status}`,
       link: "/candidate/applications",
       type:
-        status === "shortlisted" || status === "hired" ? "success" : "alert",
+        status === "shortlisted" || status === "offered" || status === "hired"
+          ? "success"
+          : status === "rejected"
+            ? "alert"
+            : "info",
     })
+
+    if (candidateEmail) {
+      const statusLabel = status.charAt(0).toUpperCase() + status.slice(1)
+      const subject = `Application Status Update: ${job.title} (${statusLabel})`
+      const bodyText = `Hello ${candidateName},\n\nYour application status for "${job.title}"${job.company ? ` at ${job.company}` : ""} has been updated to: ${statusLabel}.\n\nPlease visit your TalentaSync Candidate Dashboard to view details and next steps.\n\nBest regards,\n${session.user.name}\nTalentaSync Recruitment`
+      void sendEmail({
+        to: candidateEmail,
+        subject,
+        html: buildBrandedEmailHtml(subject, bodyText),
+        text: bodyText,
+      }).catch(() => null)
+    }
 
     revalidatePath("/hr/applications")
     revalidatePath("/hr/dashboard")

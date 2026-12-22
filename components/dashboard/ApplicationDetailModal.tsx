@@ -812,11 +812,37 @@ export function ApplicationDetailModal({
             )}
           </div>
 
-          {/* Shortlist / Reject Buttons */}
+          {/* Shortlist / Offer / Hire / Reject Buttons */}
           {!hideActions && application.id && (
-            <div className="pt-4 border-t border-border/50 grid grid-cols-2 gap-3">
+            <div className="pt-4 border-t border-border/50 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <Button
                 onClick={() => handleStatusUpdate("shortlisted")}
+                disabled={loading}
+                variant="outline"
+                className="rounded-xl h-11 font-bold text-blue-600 border-blue-200 hover:bg-blue-50"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <UserCheck className="w-4 h-4 mr-1.5" />
+                )}
+                Shortlist
+              </Button>
+              <Button
+                onClick={() => handleStatusUpdate("offered")}
+                disabled={loading}
+                variant="outline"
+                className="rounded-xl h-11 font-bold text-purple-700 border-purple-200 hover:bg-purple-50"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Award className="w-4 h-4 mr-1.5" />
+                )}
+                Offer
+              </Button>
+              <Button
+                onClick={() => handleStatusUpdate("hired")}
                 disabled={loading}
                 variant="outline"
                 className="rounded-xl h-11 font-bold text-green-600 border-green-200 hover:bg-green-50"
@@ -824,9 +850,9 @@ export function ApplicationDetailModal({
                 {loading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <UserCheck className="w-4 h-4 mr-2" />
+                  <CheckCircle2 className="w-4 h-4 mr-1.5" />
                 )}
-                Shortlist
+                Hire
               </Button>
               <Button
                 onClick={() => handleStatusUpdate("rejected")}
@@ -837,7 +863,7 @@ export function ApplicationDetailModal({
                 {loading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <UserX className="w-4 h-4 mr-2" />
+                  <UserX className="w-4 h-4 mr-1.5" />
                 )}
                 Reject
               </Button>

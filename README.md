@@ -20,12 +20,12 @@
 
 Traditional Applicant Tracking Systems (ATS) rely on brittle keyword matching and unverified resume claims, allowing keyword-stuffed CVs to pass while overlooking genuinely skilled engineers.
 
-**TalentaSync (AI Talent Matcher)** solves this with a **5-Stage Autonomous Evaluation Pipeline** that:
-1. Reconstructs multi-column PDF resumes using **coordinate-aware layout parsing** (`pdfjs-dist`) and extracts embedded hyperlink annotations (`/URI`) directly from the PDF binary—automatically falling back to **Gemini Multimodal Vision OCR** for scanned documents.
-2. Segments resumes into semantic sections (`summary`, `experience`, `projects`, `skills`, `education`) and indexes **768-dimensional L2-normalized vector embeddings** (`gemini-embedding-001`) into MongoDB `ResumeChunk`.
+**TalentaSync (AI Talent Matcher)** solves this with a **5-Stage Autonomous Evaluation Pipeline** and end-to-end moderated hiring workflows:
+1. Reconstructs multi-column **PDF** resumes using **coordinate-aware layout parsing** (`pdfjs-dist` + `/URI` hyperlink extraction + **Gemini Multimodal Vision OCR** fallback) and natively extracts **OOXML `.docx`** resume paragraphs & hyperlinks—backed by a magic-byte verified **Candidate Documents Vault (`/candidate/documents`)** for 1-click resume reuse.
+2. Segments resumes into semantic sections (`summary`, `experience`, `projects`, `skills`, `education`), indexes **768-dimensional L2-normalized vector embeddings** (`gemini-embedding-001`) into MongoDB `ResumeChunk`, and delivers **Personalized Candidate AI Job Recommendations** on `/candidate/dashboard`.
 3. Powers natural-language **Recruiter Talent Pool Semantic Search (`/hr/candidates`)** via **Hybrid RAG**—combining **MongoDB Atlas `$vectorSearch`** (with an automatic in-memory dot-product fallback) and **BM25 Lexical Scoring** through **Reciprocal Rank Fusion (RRF, $k=60$)**.
 4. Runs an **Autonomous GitHub Tool-Calling Verification Agent** (`github-verification.agent.ts` + `github-tool.service.ts`) that inspects public authored repositories (excluding forks), recursive Git Trees, and dependency manifests (`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `pom.xml`) with ETag conditional caching.
-5. Computes a **deterministic, XML-spotlighted composite score** (`Skills 40% + Experience 35% + GitHub Verification 15% + Education 10%`) backed by a **Two-Tier SHA-256 Idempotency Cache** (`Redis` + bounded in-memory + MongoDB recovery) and broadcasts live stage progress via **Server-Sent Events (`/api/sse/events`)**.
+5. Computes a **deterministic, XML-spotlighted composite score** (`Skills 40% + Experience 35% + GitHub Verification 15% + Education 10%`) backed by a **Two-Tier SHA-256 Idempotency Cache** (`Redis` + bounded in-memory + MongoDB recovery), broadcasts live stage progress via **Server-Sent Events (`/api/sse/events`)**, enforces **Pre-Publication Admin Job Moderation (`pending` $\rightarrow$ `active` / `rejected` with feedback)**, and dispatches dynamic **`{{placeholder}}` Offer Letter & Email Templates** via **Nodemailer SMTP**.
 
 ---
 
@@ -184,20 +184,22 @@ GITHUB_PAT=ghp_your_github_personal_access_token
 
 # Optional: Redis for BullMQ Background Worker & SSE Pub/Sub
 REDIS_URL=redis://127.0.0.1:6379
+
+# Optional: Nodemailer SMTP for Offer Letters, Interview Invites & Moderation Alerts
+# (Gracefully simulates delivery in local development if omitted)
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=your_smtp_email
+SMTP_PASS=your_smtp_app_password
+SMTP_FROM="TalentaSync Recruitment <no-reply@talentasync.com>"
 ```
 
-### 4. Seed Demo Data (Optional)
+### 4. Seed Local Sample Data (Optional)
 
 ```bash
 npm run seed
 ```
-
-**Default Demo Credentials (Password for all accounts: `Password123!`):**
-| Role | Email | Portal Entry |
-| :--- | :--- | :--- |
-| **HR / Recruiter** | `elena.recruiter@vercel.com` | `/hr/login` |
-| **Candidate** | `ali.fullstack@gmail.com` | `/login` |
-| **System Admin** | `admin@talentasync.com` | `/login` |
+*(Seeds sample multi-role users, moderated jobs, Resume Vault documents, Offer/Email templates, and 768-d resume chunks into your configured development database and prints local test accounts to the terminal.)*
 
 ### 5. Run the Application & Optional BullMQ Worker
 
@@ -209,10 +211,11 @@ npm run dev
 npm run worker
 ```
 
-### 6. Run the Automated E2E Workflow & Benchmark Suite
+### 6. Run the Automated E2E & SRS Compliance Suites
 
 ```bash
 npm run test:e2e
+npm run test:srs
 ```
 
 ---

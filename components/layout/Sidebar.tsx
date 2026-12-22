@@ -25,7 +25,6 @@ import {
   BarChart,
   FileEdit,
   Mail,
-  Plug,
   FileText,
 } from "lucide-react"
 
@@ -35,8 +34,6 @@ const hrMainMenu = [
   { title: "Applications", icon: ClipboardList, url: "/hr/applications" },
   { title: "Candidates", icon: Users, url: "/hr/candidates" },
   { title: "Schedule", icon: Calendar, url: "/hr/schedule" },
-  { title: "Integrations", icon: Plug, url: "/hr/integrations" },
-  { title: "Documents", icon: FileText, url: "/hr/documents" },
 ]
 
 const hrJobManager = [

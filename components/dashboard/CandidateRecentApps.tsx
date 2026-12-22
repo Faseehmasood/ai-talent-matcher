@@ -13,8 +13,12 @@ const statusColor = (status: string) => {
   switch (status) {
     case "hired":
       return "bg-green-100 text-green-700"
+    case "offered":
+      return "bg-purple-100 text-purple-800"
     case "shortlisted":
       return "bg-blue-100 text-blue-700"
+    case "reviewing":
+      return "bg-amber-100 text-amber-800"
     case "pending":
       return "bg-yellow-100 text-yellow-700"
     case "rejected":

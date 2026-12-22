@@ -68,8 +68,10 @@ export interface Job {
     currency: string
   }
   skills: string[]
-  jobType: "full-time" | "part-time" | "remote" | "hybrid"
-  status: "active" | "closed" | "draft"
+  jobType: "full-time" | "part-time" | "contract" | "remote" | "hybrid"
+  experienceLevel?: "entry" | "mid" | "senior" | "lead"
+  status: "pending" | "active" | "rejected" | "closed" | "draft"
+  rejectionReason?: string
   postedBy: {
     _id: string
     name: string
@@ -91,7 +93,7 @@ export interface Application {
   }
   resume: string
   coverLetter?: string
-  status: "pending" | "reviewing" | "shortlisted" | "rejected" | "hired"
+  status: "pending" | "reviewing" | "shortlisted" | "rejected" | "offered" | "hired"
   matchScore?: number
   resumeHash?: string
   extractedGithubUsername?: string

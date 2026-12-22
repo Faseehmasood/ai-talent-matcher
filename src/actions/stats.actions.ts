@@ -46,27 +46,34 @@ export async function getDashboardStatsAction() {
     const { startOfYear, endOfYear } = getCurrentYearBounds()
 
     if (role === "admin") {
-      const [totalUsers, totalJobs, totalApplications, monthlyApps, recentApps] =
-        await Promise.all([
-          User.countDocuments(),
-          Job.countDocuments(),
-          Application.countDocuments(),
-          Application.aggregate([
-            {
-              $match: {
-                createdAt: { $gte: startOfYear, $lte: endOfYear },
-              },
+      const [
+        totalUsers,
+        totalJobs,
+        pendingJobs,
+        totalApplications,
+        monthlyApps,
+        recentApps,
+      ] = await Promise.all([
+        User.countDocuments(),
+        Job.countDocuments(),
+        Job.countDocuments({ status: "pending" }),
+        Application.countDocuments(),
+        Application.aggregate([
+          {
+            $match: {
+              createdAt: { $gte: startOfYear, $lte: endOfYear },
             },
-            { $group: { _id: { $month: "$createdAt" }, count: { $sum: 1 } } },
-            { $sort: { _id: 1 } },
-          ]),
-          Application.find({})
-            .populate("candidate", "name email avatar phoneNumber")
-            .populate("job", "title")
-            .sort({ createdAt: -1 })
-            .limit(5)
-            .lean(),
-        ])
+          },
+          { $group: { _id: { $month: "$createdAt" }, count: { $sum: 1 } } },
+          { $sort: { _id: 1 } },
+        ]),
+        Application.find({})
+          .populate("candidate", "name email avatar phoneNumber")
+          .populate("job", "title")
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .lean(),
+      ])
 
       const chartData = monthlyApps.map((item) => ({
         month: MONTH_NAMES[item._id - 1],
@@ -75,7 +82,7 @@ export async function getDashboardStatsAction() {
 
       return {
         success: true,
-        stats: { totalUsers, totalJobs, totalApplications },
+        stats: { totalUsers, totalJobs, pendingJobs, totalApplications },
         chartData,
         recentApplications: JSON.parse(
           JSON.stringify(recentApps.filter((a) => Boolean(a.job)))

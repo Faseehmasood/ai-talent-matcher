@@ -11,7 +11,7 @@ export interface IApplication extends Document {
   candidate: mongoose.Types.ObjectId
   resume: string
   coverLetter?: string
-  status: "pending" | "reviewing" | "shortlisted" | "rejected" | "hired"
+  status: "pending" | "reviewing" | "shortlisted" | "rejected" | "offered" | "hired"
   matchScore?: number
   resumeHash?: string
   extractedGithubUsername?: string
@@ -185,7 +185,7 @@ const applicationSchema = new Schema<IApplication>(
     },
     status: {
       type: String,
-      enum: ["pending", "reviewing", "shortlisted", "rejected", "hired"],
+      enum: ["pending", "reviewing", "shortlisted", "rejected", "offered", "hired"],
       default: "pending",
     },
     matchScore: {

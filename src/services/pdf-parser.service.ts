@@ -1,5 +1,9 @@
 import crypto from "crypto"
-import { validatePdfBuffer } from "@/src/lib/validations"
+import zlib from "zlib"
+import {
+  validatePdfBuffer,
+  validateResumeDocumentBuffer,
+} from "@/src/lib/validations"
 import {
   generateContentWithFallback,
 } from "@/src/lib/gemini"
@@ -345,16 +349,170 @@ export function buildSectionAwareChunks(
  * End-to-end coordinate-aware PDF parser with /Annots hyperlink extraction,
  * multimodal Gemini Flash OCR fallback, and section-aware chunking.
  */
+function decodeXmlEntities(xmlText: string): string {
+  return xmlText
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
+      String.fromCodePoint(parseInt(hex, 16))
+    )
+}
+
+/**
+ * Extracts plain text paragraphs and hyperlink relationships directly from an OOXML `.docx`
+ * ZIP buffer using Node's built-in `zlib` (with bounded output size against zip bombs).
+ */
+function extractTextAndLinksFromDocxBuffer(buffer: Buffer): {
+  text: string
+  links: string[]
+} {
+  const entries = new Map<string, Buffer>()
+  const minEocdOffset = Math.max(0, buffer.length - 65557)
+  let eocdOffset = -1
+
+  for (let i = buffer.length - 22; i >= minEocdOffset; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i
+      break
+    }
+  }
+
+  if (eocdOffset !== -1) {
+    const totalEntries = buffer.readUInt16LE(eocdOffset + 10)
+    let cdOffset = buffer.readUInt32LE(eocdOffset + 16)
+
+    for (let idx = 0; idx < totalEntries; idx++) {
+      if (
+        cdOffset + 46 > buffer.length ||
+        buffer.readUInt32LE(cdOffset) !== 0x02014b50
+      ) {
+        break
+      }
+      const method = buffer.readUInt16LE(cdOffset + 10)
+      const compSize = buffer.readUInt32LE(cdOffset + 20)
+      const nameLen = buffer.readUInt16LE(cdOffset + 28)
+      const extraLen = buffer.readUInt16LE(cdOffset + 30)
+      const commentLen = buffer.readUInt16LE(cdOffset + 32)
+      const localHeaderOffset = buffer.readUInt32LE(cdOffset + 42)
+
+      const entryName = buffer
+        .subarray(cdOffset + 46, cdOffset + 46 + nameLen)
+        .toString("utf8")
+      cdOffset += 46 + nameLen + extraLen + commentLen
+
+      if (
+        entryName !== "word/document.xml" &&
+        entryName !== "word/_rels/document.xml.rels"
+      ) {
+        continue
+      }
+
+      if (
+        localHeaderOffset + 30 > buffer.length ||
+        buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50
+      ) {
+        continue
+      }
+
+      const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26)
+      const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28)
+      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
+      const dataEnd = dataStart + compSize
+      if (dataEnd > buffer.length) continue
+
+      const rawSlice = buffer.subarray(dataStart, dataEnd)
+      if (method === 0) {
+        entries.set(entryName, rawSlice)
+      } else if (method === 8) {
+        const inflated = zlib.inflateRawSync(rawSlice, {
+          maxOutputLength: 10 * 1024 * 1024,
+        })
+        entries.set(entryName, inflated)
+      }
+    }
+  }
+
+  const docXml = entries.get("word/document.xml")?.toString("utf8") || ""
+  const relsXml =
+    entries.get("word/_rels/document.xml.rels")?.toString("utf8") || ""
+
+  const paragraphs: string[] = []
+  const pRegex = /<w:p\b[^>]*>([\s\S]*?)<\/w:p>/g
+  let pMatch: RegExpExecArray | null
+  while ((pMatch = pRegex.exec(docXml)) !== null) {
+    const pInner = pMatch[1]
+      .replace(/<w:tab\b[^>]*\/>/g, " ")
+      .replace(/<w:(?:br|cr)\b[^>]*\/>/g, "\n")
+    const runs: string[] = []
+    const tRegex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g
+    let tMatch: RegExpExecArray | null
+    while ((tMatch = tRegex.exec(pInner)) !== null) {
+      runs.push(decodeXmlEntities(tMatch[1]))
+    }
+    const line = runs.join("").trim()
+    if (line) paragraphs.push(line)
+  }
+
+  const linksSet = new Set<string>()
+  const relTargetRegex = /\bTarget="([^"]+)"/gi
+  let relMatch: RegExpExecArray | null
+  while ((relMatch = relTargetRegex.exec(relsXml)) !== null) {
+    const target = decodeXmlEntities(relMatch[1]).trim()
+    if (/^https?:\/\//i.test(target)) {
+      linksSet.add(target)
+    }
+  }
+
+  const text = paragraphs.join("\n")
+  const inlineUrls =
+    text.match(/https?:\/\/[^\s)>\]"']+/gi)?.map((u) => u.trim()) || []
+  for (const u of inlineUrls) {
+    linksSet.add(u)
+  }
+
+  return { text, links: Array.from(linksSet) }
+}
+
 export async function parseResumePdf(
   buffer: Buffer,
   candidateName: string = "Candidate"
 ): Promise<ParsedResumeResult> {
-  const validation = validatePdfBuffer(buffer, 5 * 1024 * 1024)
-  if (!validation.valid) {
-    throw new Error(validation.message || "Invalid PDF buffer")
+  const docValidation = validateResumeDocumentBuffer(buffer, 5 * 1024 * 1024)
+  if (!docValidation.valid || !docValidation.fileType) {
+    const pdfCheck = validatePdfBuffer(buffer, 5 * 1024 * 1024)
+    throw new Error(
+      pdfCheck.message || docValidation.message || "Invalid resume document buffer"
+    )
   }
 
   const resumeHash = computeResumeSha256(buffer)
+
+  if (docValidation.fileType === "docx") {
+    const { text: docxText, links: extractedLinks } =
+      extractTextAndLinksFromDocxBuffer(buffer)
+    const extractedGithubUsername = extractGithubUsername(
+      extractedLinks,
+      docxText
+    )
+    const { sanitizedText, promptInjectionDetected } =
+      sanitizeResumeText(docxText)
+    const chunks = buildSectionAwareChunks(sanitizedText, candidateName, 8)
+
+    return {
+      resumeHash,
+      fullText: sanitizedText,
+      pageCount: Math.max(1, Math.ceil(sanitizedText.length / 2500)),
+      extractedLinks,
+      extractedGithubUsername,
+      ocrUsed: false,
+      promptInjectionDetected,
+      chunks,
+    }
+  }
   const extractedLinksSet = new Set<string>()
   const pageTexts: string[] = []
   let pageCount = 1

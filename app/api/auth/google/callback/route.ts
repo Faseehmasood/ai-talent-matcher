@@ -7,19 +7,63 @@ import {
   setAuthCookiesOnResponse,
 } from "@/src/lib/auth-server"
 
+export const dynamic = "force-dynamic"
+
+function resolveAppOrigin(req: NextRequest): string {
+  const configured = process.env.NEXTAUTH_URL?.trim().replace(/\/+$/, "")
+  const forwardedHost = req.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim()
+  const forwardedProto =
+    req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+    req.nextUrl.protocol.replace(":", "") ||
+    "https"
+
+  const requestHostname = forwardedHost
+    ? forwardedHost.split(":")[0]
+    : req.nextUrl.hostname
+  const isLocalRequest =
+    requestHostname === "localhost" || requestHostname === "127.0.0.1"
+
+  const dynamicOrigin = (
+    forwardedHost ? `${forwardedProto}://${forwardedHost}` : req.nextUrl.origin
+  ).replace(/\/+$/, "")
+
+  if (
+    !configured ||
+    ((configured.includes("localhost") || configured.includes("127.0.0.1")) &&
+      !isLocalRequest)
+  ) {
+    return dynamicOrigin
+  }
+
+  return configured
+}
+
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
+  const origin = resolveAppOrigin(req)
+  const { searchParams } = req.nextUrl
   const code = searchParams.get("code")
   const incomingState = searchParams.get("state")
   const storedState = req.cookies.get("oauth_state")?.value
 
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim()
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim()
+
+  if (!clientId || !clientSecret) {
+    return NextResponse.redirect(
+      new URL("/login?error=oauth_not_configured", origin)
+    )
+  }
+
   if (!code) {
-    return NextResponse.redirect(new URL("/login?error=no_code", req.url))
+    return NextResponse.redirect(new URL("/login?error=no_code", origin))
   }
 
   if (!incomingState || !storedState || incomingState !== storedState) {
     const csrfRes = NextResponse.redirect(
-      new URL("/login?error=invalid_oauth_state", req.url)
+      new URL("/login?error=invalid_oauth_state", origin)
     )
     csrfRes.cookies.delete("oauth_state")
     return csrfRes
@@ -31,9 +75,9 @@ export async function GET(req: NextRequest) {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         code,
-        client_id: process.env.GOOGLE_CLIENT_ID!,
-        client_secret: process.env.GOOGLE_CLIENT_SECRET!,
-        redirect_uri: `${process.env.NEXTAUTH_URL}/api/auth/google/callback`,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: `${origin}/api/auth/google/callback`,
         grant_type: "authorization_code",
       }),
     })
@@ -42,7 +86,7 @@ export async function GET(req: NextRequest) {
 
     if (!tokenData.access_token) {
       return NextResponse.redirect(
-        new URL("/login?error=token_failed", req.url)
+        new URL("/login?error=token_failed", origin)
       )
     }
 
@@ -57,7 +101,7 @@ export async function GET(req: NextRequest) {
 
     if (!googleUser.email || googleUser.verified_email === false) {
       return NextResponse.redirect(
-        new URL("/login?error=unverified_email", req.url)
+        new URL("/login?error=unverified_email", origin)
       )
     }
 
@@ -67,7 +111,7 @@ export async function GET(req: NextRequest) {
 
     if (user && user.isActive === false) {
       return NextResponse.redirect(
-        new URL("/login?error=account_suspended", req.url)
+        new URL("/login?error=account_suspended", origin)
       )
     }
 
@@ -85,7 +129,7 @@ export async function GET(req: NextRequest) {
         })
       } catch {
         return NextResponse.redirect(
-          new URL("/login?error=user_create_failed", req.url)
+          new URL("/login?error=user_create_failed", origin)
         )
       }
     }
@@ -106,12 +150,12 @@ export async function GET(req: NextRequest) {
         ? "/select-role"
         : `/${user.role}/dashboard`
 
-    const response = NextResponse.redirect(new URL(redirectPath, req.url))
+    const response = NextResponse.redirect(new URL(redirectPath, origin))
     response.cookies.delete("oauth_state")
     setAuthCookiesOnResponse(response, accessToken, refreshToken)
 
     return response
   } catch {
-    return NextResponse.redirect(new URL("/login?error=server_error", req.url))
+    return NextResponse.redirect(new URL("/login?error=server_error", origin))
   }
 }
